@@ -102,8 +102,46 @@ def _clean_notes(notes: list[NoteEvent], tempo: float) -> list[NoteEvent]:
             )
         )
 
-    merged = _merge_repeated_notes(sorted(quantized, key=lambda item: (item.pitch, item.start)), grid)
+    deduplicated = _remove_octave_doubles(sorted(quantized, key=lambda item: item.start), grid)
+    merged = _merge_repeated_notes(sorted(deduplicated, key=lambda item: (item.pitch, item.start)), grid)
     return _limit_chord_density(sorted(merged, key=lambda item: (item.start, item.pitch)), grid)
+
+
+def _remove_octave_doubles(notes: list[NoteEvent], grid: float) -> list[NoteEvent]:
+    """Drop spurious octave copies that basic-pitch adds for strong harmonic overtones.
+
+    A single loud piano note's overtone energy often crosses the model's detection
+    threshold at +12/+24 semitones with an almost identical onset, which then shows up
+    as an extra simultaneous note the pianist never actually played. Keep only the
+    louder/longer note of each such near-simultaneous octave pair.
+
+    Only pairs within the *same* hand are considered: a left-hand note doubling the
+    right-hand melody an octave (or two) down at the same instant is completely normal
+    piano voicing, not an artifact, and must never be dropped just because it lines up
+    with the other hand's note.
+    """
+    keep = [True] * len(notes)
+    for i, note in enumerate(notes):
+        if not keep[i]:
+            continue
+        for j in range(i + 1, len(notes)):
+            other = notes[j]
+            if other.start - note.start > grid * 0.5:
+                break
+            if not keep[j] or other.pitch == note.pitch:
+                continue
+            if other.hand != note.hand:
+                continue
+            if other.pitch % 12 != note.pitch % 12:
+                continue
+            if abs(other.pitch - note.pitch) not in (12, 24):
+                continue
+            if (other.velocity, other.duration) <= (note.velocity, note.duration):
+                keep[j] = False
+            else:
+                keep[i] = False
+                break
+    return [note for note, kept in zip(notes, keep) if kept]
 
 
 def _assign_hands(notes: list[NoteEvent], tempo: float) -> list[NoteEvent]:

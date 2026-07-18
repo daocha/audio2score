@@ -15,6 +15,10 @@ from app.services.engraving import render_staff_with_musescore
 NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 SLOTS_PER_BAR = 16
 SLOTS_PER_BEAT = 4
+# Sixteenth-note counts for durations a jianpu reader actually recognizes: 16th, 8th,
+# dotted-8th, quarter, dotted-quarter, half, dotted-half, whole. Anything else (5, 7, 9...)
+# renders as an off-grid rhythm that looks unplayable, so raw durations snap to this set.
+STANDARD_NOTE_LENGTHS = (1, 2, 3, 4, 6, 8, 12, 16)
 DIATONIC_IN_C = {
     0: "1",
     2: "2",
@@ -89,12 +93,12 @@ def _render_jianpu_pdf(score: ScoreData, path: Path) -> None:
     y = page_height - 115
     systems = _jianpu_systems(score)
     for system in systems:
-        if y < 185:
+        if y < 150:
             doc.showPage()
             _draw_jianpu_title_reportlab(doc, score, page_width, page_height)
             y = page_height - 115
         _draw_jianpu_system_reportlab(doc, system, 40, y, page_width - 80)
-        y -= 158
+        y -= 120
     doc.save()
 
 
@@ -316,6 +320,10 @@ def _jianpu_arranged_slots(
         slot = min(SLOTS_PER_BAR - 1, max(0, int((note.start - bar_start) / slot_seconds)))
         grouped[slot].append(note)
 
+    has_right, has_left = _slot_hand_membership(grouped)
+    right_next = _next_occupied_slot(has_right)
+    left_next = _next_occupied_slot(has_left)
+
     right_slots: list[list[str]] = [[] for _ in range(SLOTS_PER_BAR)]
     left_slots: list[list[str]] = [[] for _ in range(SLOTS_PER_BAR)]
     for slot, slot_notes in enumerate(grouped):
@@ -325,10 +333,11 @@ def _jianpu_arranged_slots(
         sorted_notes = sorted(slot_notes, key=lambda note: note.pitch)
         if len(sorted_notes) == 1:
             note = sorted_notes[0]
-            symbol = _duration_symbol(jianpu_symbol(note.pitch, tonic_pc), note, slot_seconds, slot)
             if note.pitch >= 60:
+                symbol = _duration_symbol(jianpu_symbol(note.pitch, tonic_pc), note, slot_seconds, right_next[slot] - slot)
                 _place_symbol_with_hold(right_slots, symbol, slot)
             else:
+                symbol = _duration_symbol(jianpu_symbol(note.pitch, tonic_pc), note, slot_seconds, left_next[slot] - slot)
                 _place_symbol_with_hold(left_slots, symbol, slot)
             continue
 
@@ -345,24 +354,67 @@ def _jianpu_arranged_slots(
                 bass_notes.append(bass_candidates[1])
         _place_symbol_with_hold(
             right_slots,
-            _duration_symbol(jianpu_symbol(melody.pitch, tonic_pc), melody, slot_seconds, slot),
+            _duration_symbol(jianpu_symbol(melody.pitch, tonic_pc), melody, slot_seconds, right_next[slot] - slot),
             slot,
         )
         for note in bass_notes:
             _place_symbol_with_hold(
                 left_slots,
-                _duration_symbol(jianpu_symbol(note.pitch, tonic_pc), note, slot_seconds, slot),
+                _duration_symbol(jianpu_symbol(note.pitch, tonic_pc), note, slot_seconds, left_next[slot] - slot),
                 slot,
             )
     return right_slots, left_slots
 
 
-def _duration_symbol(symbol: str, note: NoteEvent, slot_seconds: float, slot: int) -> str:
-    duration_slots = max(1, int(round(note.duration / slot_seconds)))
-    duration_slots = min(duration_slots, SLOTS_PER_BAR - slot)
-    if duration_slots < SLOTS_PER_BEAT:
-        duration_slots = 1
+def _slot_hand_membership(grouped: list[list[NoteEvent]]) -> tuple[list[bool], list[bool]]:
+    """Mirror `_jianpu_arranged_slots`'s melody/bass split to know which slots each hand uses.
+
+    Needed up front so a note's hold can be capped at the next real note *in its own hand*,
+    instead of at the end of the bar - otherwise its held dashes run into the slot where the
+    next note starts, and that slot ends up rendering a stray dash stacked above the note.
+    """
+    has_right = [False] * len(grouped)
+    has_left = [False] * len(grouped)
+    for slot, slot_notes in enumerate(grouped):
+        if not slot_notes:
+            continue
+        sorted_notes = sorted(slot_notes, key=lambda note: note.pitch)
+        if len(sorted_notes) == 1:
+            if sorted_notes[0].pitch >= 60:
+                has_right[slot] = True
+            else:
+                has_left[slot] = True
+            continue
+        melody = _select_melody_note(sorted_notes)
+        has_right[slot] = True
+        if any(note is not melody and not _is_upper_overtone_of(note, melody) for note in sorted_notes):
+            has_left[slot] = True
+    return has_right, has_left
+
+
+def _next_occupied_slot(occupied: list[bool]) -> list[int]:
+    """For each slot, the index of the next later slot with a note, else `SLOTS_PER_BAR`."""
+    result = [len(occupied)] * len(occupied)
+    upcoming = len(occupied)
+    for slot in range(len(occupied) - 1, -1, -1):
+        result[slot] = upcoming
+        if occupied[slot]:
+            upcoming = slot
+    return result
+
+
+def _duration_symbol(symbol: str, note: NoteEvent, slot_seconds: float, max_slots: int) -> str:
+    raw_slots = max(1, int(round(note.duration / slot_seconds)))
+    max_slots = max(1, max_slots)
+    duration_slots = _snap_to_standard_length(raw_slots, max_slots)
     return f"{symbol}|{duration_slots}"
+
+
+def _snap_to_standard_length(raw_slots: int, max_slots: int) -> int:
+    candidates = [length for length in STANDARD_NOTE_LENGTHS if length <= max_slots]
+    if not candidates:
+        return 1
+    return min(candidates, key=lambda length: (abs(length - raw_slots), length))
 
 
 def _place_symbol_with_hold(slots: list[list[str]], symbol: str, slot: int) -> None:
@@ -373,6 +425,20 @@ def _place_symbol_with_hold(slots: list[list[str]], symbol: str, slot: int) -> N
             slots[hold_slot].append("-")
 
 
+def _bar_widths(
+    system: list[tuple[int, list[list[str]], list[list[str]]]], total_width: float
+) -> list[float]:
+    """Give dense bars (fast runs) more horizontal room instead of splitting evenly.
+
+    An equal split crams a bar full of sixteenth notes into the same width as a bar of
+    rests, so its symbols overlap and the passage becomes unreadable. Weighting by note
+    density keeps a floor for sparse bars while letting busy bars claim more space.
+    """
+    densities = [max(6, _jianpu_bar_density(bar)) for bar in system]
+    total_density = sum(densities)
+    return [total_width * density / total_density for density in densities]
+
+
 def _draw_jianpu_system_reportlab(
     doc: canvas.Canvas,
     system: list[tuple[int, list[list[str]], list[list[str]]]],
@@ -381,11 +447,11 @@ def _draw_jianpu_system_reportlab(
     width: float,
 ) -> None:
     label_width = 70
-    bar_width = (width - label_width) / max(1, len(system))
-    right_y = y - 24
-    left_y = y - 102
+    bar_widths = _bar_widths(system, width - label_width)
+    right_y = y - 18
+    left_y = y - 62
     top = y
-    bottom = y - 138
+    bottom = y - 100
 
     doc.setStrokeColor(colors.black)
     doc.setLineWidth(1.2)
@@ -393,32 +459,42 @@ def _draw_jianpu_system_reportlab(
     doc.drawString(x, top - 4, f"({system[0][0]})")
     _draw_system_brace_reportlab(doc, x + 18, top - 14, bottom + 4)
 
-    start_x = x + label_width
-    for bar_index, (bar_no, right_slots, left_slots) in enumerate(system):
-        bar_x = start_x + bar_index * bar_width
+    bar_x = x + label_width
+    for (bar_no, right_slots, left_slots), bar_width in zip(system, bar_widths):
         doc.line(bar_x, top - 10, bar_x, bottom)
         _draw_jianpu_slots_reportlab(doc, right_slots, bar_x, right_y, bar_width)
         _draw_jianpu_slots_reportlab(doc, left_slots, bar_x, left_y, bar_width)
-    doc.line(start_x + len(system) * bar_width, top - 10, start_x + len(system) * bar_width, bottom)
+        bar_x += bar_width
+    doc.line(bar_x, top - 10, bar_x, bottom)
+
+
+CHORD_STACK_STEP = 15.0
 
 
 def _draw_jianpu_slots_reportlab(
     doc: canvas.Canvas, slots: list[list[str]], x: float, y: float, width: float
 ) -> None:
-    inner_padding = 8
+    """Draw one hand's row, keeping every slot's primary digit on the shared baseline `y`.
+
+    A chord's extra tones stack strictly below the primary digit (never above it) so the
+    row reads as one steady line of numbers instead of digits floating above/below it.
+    """
+    inner_padding = 6
     slot_width = (width - inner_padding * 2) / len(slots)
     for idx, symbols in enumerate(slots):
         center_x = x + inner_padding + idx * slot_width + slot_width / 2
         if not symbols:
             continue
         doc.setFont("Helvetica-Bold", 11)
-        start_y = y + (len(symbols) - 1) * 8
-        for symbol_index, symbol in enumerate(reversed(symbols)):
-            symbol_y = start_y - symbol_index * 16
-            _draw_jianpu_symbol_reportlab(doc, symbol, center_x, symbol_y)
-            underline_count = _slot_underline_count(slots, idx)
-            if underline_count and _split_duration(symbol)[0] != "-":
-                _draw_jianpu_note_underline_reportlab(doc, center_x, symbol_y, underline_count)
+        underline_count = _slot_underline_count(slots, idx)
+        symbol_y = y
+        for symbol in symbols:
+            is_real_note = _split_duration(symbol)[0] != "-"
+            note_underline_count = underline_count if is_real_note else 0
+            _draw_jianpu_symbol_reportlab(doc, symbol, center_x, symbol_y, note_underline_count)
+            if note_underline_count:
+                _draw_jianpu_note_underline_reportlab(doc, center_x, symbol_y, note_underline_count)
+            symbol_y -= CHORD_STACK_STEP
 
 
 def _draw_system_brace_reportlab(doc: canvas.Canvas, x: float, top: float, bottom: float) -> None:
@@ -584,7 +660,9 @@ def _draw_jianpu_duration_lines_pillow(
         draw.line((start_x, y + 16, end_x, y + 16), fill=text, width=2)
 
 
-def _draw_jianpu_symbol_reportlab(doc: canvas.Canvas, symbol: str, x: float, y: float) -> None:
+def _draw_jianpu_symbol_reportlab(
+    doc: canvas.Canvas, symbol: str, x: float, y: float, underline_count: int = 0
+) -> None:
     symbol, duration_slots = _split_duration(symbol)
     core, upper_dots, lower_dots = _split_jianpu_symbol(symbol)
     doc.drawCentredString(x, y, core)
@@ -592,8 +670,11 @@ def _draw_jianpu_symbol_reportlab(doc: canvas.Canvas, symbol: str, x: float, y: 
         doc.circle(x + 8, y + 3, 1.0, stroke=0, fill=1)
     for index in range(upper_dots):
         doc.circle(x, y + 11 + index * 4, 1.1, stroke=0, fill=1)
+    # Octave-down dots sit under the duration underline(s) when there are any, instead of
+    # a fixed gap that leaves an inconsistent gap once the underline count changes.
+    lower_gap = 3.0 * underline_count + 4.5 if underline_count else 7.0
     for index in range(lower_dots):
-        doc.circle(x, y - 10.7 - index * 4, 1.1, stroke=0, fill=1)
+        doc.circle(x, y - lower_gap - index * 4, 1.1, stroke=0, fill=1)
 
 
 def _draw_jianpu_symbol_pillow(

@@ -2,20 +2,33 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.models import TranscriptionBackend
+
 
 class TranscriptionError(RuntimeError):
     pass
 
 
-def transcribe_mp3_to_midi(input_path: Path, output_dir: Path) -> Path:
+def transcribe_mp3_to_midi(
+    input_path: Path,
+    output_dir: Path,
+    backend: TranscriptionBackend = TranscriptionBackend.BASIC_PITCH,
+) -> Path:
     """Preprocess real-world MP3 audio, run transcription, and return the MIDI path."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    cached_midi = _find_midi(output_dir)
+    backend_dir = output_dir / f"transcription-{backend.value}"
+    backend_dir.mkdir(parents=True, exist_ok=True)
+    cached_midi = _find_midi(backend_dir)
     if cached_midi:
         return cached_midi
 
-    prepared_audio = _prepare_audio_for_transcription(input_path, output_dir)
+    prepared_audio = _prepare_audio_for_transcription(input_path, backend_dir)
+    if backend == TranscriptionBackend.PIANO_HIGH_RESOLUTION:
+        return _transcribe_with_high_resolution_piano(prepared_audio, backend_dir)
+    return _transcribe_with_basic_pitch(prepared_audio, backend_dir)
 
+
+def _transcribe_with_basic_pitch(prepared_audio: Path, output_dir: Path) -> Path:
+    """Run Spotify Basic Pitch and return its generated MIDI file."""
     try:
         from basic_pitch import ICASSP_2022_MODEL_PATH
         from basic_pitch.inference import predict_and_save
@@ -44,6 +57,35 @@ def transcribe_mp3_to_midi(input_path: Path, output_dir: Path) -> Path:
     midi_path = _find_midi(output_dir)
     if not midi_path:
         raise TranscriptionError("Transcription completed but no MIDI file was produced.")
+    return midi_path
+
+
+def _transcribe_with_high_resolution_piano(prepared_audio: Path, output_dir: Path) -> Path:
+    """Run the optional high-resolution piano transcription backend."""
+    midi_path = output_dir / f"{prepared_audio.stem}-piano-high-resolution.mid"
+    try:
+        from piano_transcription_inference import PianoTranscription, load_audio
+    except Exception as exc:  # pragma: no cover - optional dependency.
+        raise TranscriptionError(
+            "The high-resolution piano backend is not installed. Install it with "
+            "`pip install piano-transcription-inference` or choose Basic Pitch."
+        ) from exc
+
+    try:
+        try:
+            audio, _ = load_audio(str(prepared_audio), sr=16000, mono=True)
+        except TypeError:
+            audio, _ = load_audio(str(prepared_audio), 16000)
+        transcriptor = PianoTranscription(device="cpu")
+        transcriptor.transcribe(audio, str(midi_path))
+    except Exception as exc:  # pragma: no cover - model/runtime errors are environment-specific.
+        raise TranscriptionError(f"High-resolution piano transcription failed: {exc}") from exc
+
+    if not midi_path.exists():
+        found_midi = _find_midi(output_dir)
+        if found_midi:
+            return found_midi
+        raise TranscriptionError("High-resolution piano transcription completed but no MIDI file was produced.")
     return midi_path
 
 

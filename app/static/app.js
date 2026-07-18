@@ -85,6 +85,7 @@ async function convertUploadedFile(jobId) {
   }
   formData.append("notation", new FormData(form).get("notation"));
   formData.append("key_mode", new FormData(form).get("key_mode"));
+  formData.append("transcription_backend", new FormData(form).get("transcription_backend"));
   formData.append("leading_rest_beats", new FormData(form).get("leading_rest_beats") || "0");
   const tempoOverride = new FormData(form).get("tempo_override_bpm");
   if (tempoOverride) {
@@ -120,7 +121,8 @@ function renderDownloads(payload) {
     payload.keyboard_transpose_semitones === 0
       ? "Original pitch"
       : `Set keyboard transpose to ${payload.keyboard_transpose_semitones > 0 ? "+" : ""}${payload.keyboard_transpose_semitones}`;
-  setStatus(`Detected ${payload.detected_key}, ${payload.tempo} BPM. ${transpose}.`, false);
+  const backend = payload.transcription_backend === "piano_high_resolution" ? "High-resolution piano" : "Basic Pitch";
+  setStatus(`Detected ${payload.detected_key}, ${payload.tempo} BPM. ${transpose}. Backend: ${backend}.`, false);
 
   const links = payload.downloads.map((item) => {
     const link = document.createElement("a");

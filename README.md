@@ -9,6 +9,7 @@ The generated scores are intended to be readable practice material. Audio-to-sco
 - Upload a real piano audio MP3 file from an HTML page.
 - Drag or choose an MP3 file to upload it, then press `Convert` after selecting notation and pitch options.
 - Preprocess compressed MP3 audio into normalized mono WAV before transcription.
+- Choose between Basic Pitch and an optional high-resolution piano transcription backend.
 - Generate PDF downloads.
 - Choose staff notation, numbered notation, or both.
 - Choose original-key numbered notation or fixed-C numbered notation for electric-piano transpose playing.
@@ -51,6 +52,12 @@ Install Python dependencies:
 pip install -r requirements.txt
 ```
 
+Install the optional piano-specific transcription backend if you want to use `High-resolution piano` in the UI:
+
+```bash
+pip install -r requirements-piano.txt
+```
+
 The repository also includes `requirement.txt`, which forwards to `requirements.txt` for compatibility with singular-file workflows:
 
 ```bash
@@ -88,12 +95,13 @@ http://127.0.0.1:8000
 1. Choose a solo piano MP3 file.
 2. Select `Staff`, `Numbered`, or `Both`.
 3. Select `Original key` or `Fixed C notation`.
-4. Set `Leading 0 beats` if the original score starts with silent beats before the first note.
-5. Set `Override BPM` only when the score grid is clearly too fast or too slow.
-6. Drag or choose a file. The app uploads it and stores a temporary job ID.
-7. Click `Convert`.
-8. Change notation or pitch options and click `Convert` again to reuse the already uploaded MP3.
-9. Download the generated PDF files.
+4. Select a transcription backend. `Basic Pitch` is lighter; `High-resolution piano` is piano-specific and requires the optional dependency.
+5. Set `Leading 0 beats` if the original score starts with silent beats before the first note.
+6. Set `Override BPM` only when the score grid is clearly too fast or too slow.
+7. Drag or choose a file. The app uploads it and stores a temporary job ID.
+8. Click `Convert`.
+9. Change notation or pitch options and click `Convert` again to reuse the already uploaded MP3.
+10. Download the generated PDF files.
 
 ## Temporary Files
 
@@ -135,7 +143,9 @@ package.json                 Convenience scripts
 
 ## Notes on Accuracy
 
-The transcription pipeline uses `basic-pitch` because piano recordings are polyphonic and hand-written spectral analysis is not reliable enough for playable notation. Uploaded MP3 files are decoded, converted to mono WAV, trimmed, and normalized before inference, which helps with YouTube/player recordings and other compressed audio sources.
+The default transcription pipeline uses `basic-pitch` because piano recordings are polyphonic and hand-written spectral analysis is not reliable enough for playable notation. Uploaded MP3 files are decoded, converted to mono WAV, trimmed, and normalized before inference, which helps with YouTube/player recordings and other compressed audio sources.
+
+The optional `High-resolution piano` backend uses `piano-transcription-inference`, which is specialized for piano onset, offset, velocity, and pedal transcription. It is a heavier dependency, so it is installed through `requirements-piano.txt` instead of the default requirements file.
 
 For staff notation, the app first tries to convert MIDI to MusicXML and render it with MuseScore Studio's command-line exporter. This produces better engraving than the built-in drawing code. If MuseScore is not available, the app falls back to the local renderer.
 

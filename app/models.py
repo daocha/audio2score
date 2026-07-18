@@ -13,6 +13,11 @@ class KeyMode(str, Enum):
     C_BASED = "c_based"
 
 
+class TranscriptionBackend(str, Enum):
+    BASIC_PITCH = "basic_pitch"
+    PIANO_HIGH_RESOLUTION = "piano_high_resolution"
+
+
 @dataclass(frozen=True)
 class NoteEvent:
     pitch: int

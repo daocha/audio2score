@@ -11,7 +11,7 @@ from fastapi import Cookie, FastAPI, File, Form, HTTPException, Response, Upload
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.models import KeyMode, NotationType
+from app.models import KeyMode, NotationType, TranscriptionBackend
 from app.services.midi_processing import midi_to_score_data
 from app.services.renderers import render_score_files
 from app.services.transcription import TranscriptionError, transcribe_mp3_to_midi
@@ -39,6 +39,7 @@ async def convert_audio(
     job_id: Optional[str] = Form(None),
     notation: NotationType = Form(NotationType.STAFF),
     key_mode: KeyMode = Form(KeyMode.ORIGINAL),
+    transcription_backend: TranscriptionBackend = Form(TranscriptionBackend.BASIC_PITCH),
     source_key_override: Optional[str] = Form(None),
     leading_rest_beats: int = Form(0),
     tempo_override_bpm: Optional[float] = Form(None),
@@ -63,7 +64,7 @@ async def convert_audio(
     job_output_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        midi_path = transcribe_mp3_to_midi(input_path, job_output_dir)
+        midi_path = transcribe_mp3_to_midi(input_path, job_output_dir, backend=transcription_backend)
         score = midi_to_score_data(
             midi_path,
             key_mode,
@@ -92,6 +93,7 @@ async def convert_audio(
         "transpose_semitones": score.transpose_semitones,
         "keyboard_transpose_semitones": -score.transpose_semitones,
         "leading_rest_beats": score.leading_rest_beats,
+        "transcription_backend": transcription_backend.value,
         "downloads": downloads,
     }
 
