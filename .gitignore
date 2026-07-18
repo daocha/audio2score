@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+app/uploads/*
+app/outputs/*
+!app/uploads/.gitkeep
+!app/outputs/.gitkeep
+.DS_Store

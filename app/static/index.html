@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Audio2Score</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="panel">
+        <header class="header">
+          <div>
+            <h1>Audio2Score</h1>
+            <p>Convert real piano audio MP3 files into downloadable staff or numbered notation.</p>
+          </div>
+        </header>
+
+        <form id="convert-form" class="form">
+          <input id="job-id" name="job_id" type="hidden" />
+          <label class="drop-zone" for="mp3-file">
+            <input id="mp3-file" name="file" type="file" accept=".mp3,audio/mpeg" />
+            <span id="file-label">Choose or drop a piano audio MP3 file, then press Convert</span>
+          </label>
+
+          <div class="control-grid">
+            <fieldset>
+              <legend>Notation</legend>
+              <label><input type="radio" name="notation" value="staff" checked /> Staff</label>
+              <label><input type="radio" name="notation" value="jianpu" /> Numbered</label>
+              <label><input type="radio" name="notation" value="both" /> Both</label>
+            </fieldset>
+
+            <fieldset>
+              <legend>Pitch mode</legend>
+              <label><input type="radio" name="key_mode" value="original" checked /> Original key</label>
+              <label><input type="radio" name="key_mode" value="c_based" /> Fixed C notation</label>
+            </fieldset>
+
+            <fieldset>
+              <legend>Transcription</legend>
+              <select name="transcription_backend" aria-label="Transcription backend">
+                <option value="basic_pitch">Basic Pitch</option>
+                <option value="piano_high_resolution">High-resolution piano</option>
+              </select>
+            </fieldset>
+
+            <fieldset>
+              <legend>Source key</legend>
+              <select name="source_key_override" aria-label="Source key">
+                <option value="">Auto detect</option>
+                <option value="C">C</option>
+                <option value="C#">C#</option>
+                <option value="D">D</option>
+                <option value="Eb">Eb</option>
+                <option value="E">E</option>
+                <option value="F">F</option>
+                <option value="F#">F#</option>
+                <option value="G">G</option>
+                <option value="Ab">Ab</option>
+                <option value="A">A</option>
+                <option value="Bb">Bb</option>
+                <option value="B">B</option>
+              </select>
+            </fieldset>
+
+            <fieldset>
+              <legend>Opening rests</legend>
+              <label>
+                Leading 0 beats
+                <input name="leading_rest_beats" type="number" min="0" max="32" step="1" value="0" />
+              </label>
+            </fieldset>
+
+            <fieldset>
+              <legend>Tempo</legend>
+              <label>
+                Override BPM
+                <input name="tempo_override_bpm" type="number" min="40" max="220" step="1" placeholder="Auto" />
+              </label>
+            </fieldset>
+          </div>
+
+          <button id="submit-button" type="submit">Convert</button>
+        </form>
+
+        <section id="status" class="status" aria-live="polite"></section>
+        <section id="downloads" class="downloads"></section>
+      </section>
+    </main>
+    <script src="/static/app.js?v=8" type="module"></script>
+  </body>
+</html>
